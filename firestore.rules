@@ -1,0 +1,103 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: counters
+    // Document ID: global
+    // Fields:
+    //   - count: number (required, positive) - The total number of awakenings
+    //
+    // Collection: users
+    // Document ID: {uid}
+    // Fields:
+    //   - email: string (required)
+    //   - role: string (required, ['admin', 'user'])
+    //   - lastLogin: timestamp (optional)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() &&
+        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' ||
+          (request.auth.token.email == "18944659585@163.com" && request.auth.token.email_verified == true));
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidCounter(data) {
+      return hasOnlyAllowedFields(['count']) &&
+             data.count is int &&
+             data.count >= 0;
+    }
+
+    function isValidUser(data) {
+      return hasOnlyAllowedFields(['email', 'role', 'lastLogin']) &&
+             data.email is string &&
+             data.role in ['admin', 'user'];
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    // Global deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Counters collection
+    match /counters/global {
+      // Allow anyone to read the global count (explicitly requested for public visibility)
+      allow read: if true;
+      
+      // Allow anyone to increment the counter
+      allow update: if isValidCounter(request.resource.data) &&
+                      request.resource.data.count == resource.data.count + 1;
+      
+      // Only admins can create or reset the counter
+      allow create: if isAdmin() && isValidCounter(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Users collection
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      
+      // Users can create their own profile with 'user' role
+      allow create: if isOwner(userId) && 
+                      isValidUser(request.resource.data) && 
+                      request.resource.data.role == 'user';
+                      
+      // Admins can update any user, users can update their own (but not role)
+      allow update: if isValidUser(request.resource.data) && (
+                      isAdmin() || 
+                      (isOwner(userId) && request.resource.data.role == resource.data.role)
+                    );
+    }
+  }
+}

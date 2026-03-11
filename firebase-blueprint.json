@@ -1,0 +1,22 @@
+{
+  "entities": {
+    "Counter": {
+      "title": "Counter",
+      "description": "A global counter for stand awakenings",
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "description": "The current total number of awakenings"
+        }
+      },
+      "required": ["count"]
+    }
+  },
+  "firestore": {
+    "counters/global": {
+      "schema": "Counter",
+      "description": "The single document holding the global awakening count"
+    }
+  }
+}

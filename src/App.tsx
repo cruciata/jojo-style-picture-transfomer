@@ -1,10 +1,60 @@
-import React, { useState, useRef, useMemo, useEffect } from 'react';
+import React, { useState, useRef, useMemo, useEffect, Component, ErrorInfo, ReactNode } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Upload, Sparkles, Image as ImageIcon, Loader2, Zap, Download, RefreshCw, BookOpen } from 'lucide-react';
 import html2canvas from 'html2canvas';
 import { transformToJoJoStyle } from './services/geminiService';
 import { compressImage } from './utils/imageUtils';
 import { StandRadarChart } from './components/StandRadarChart';
+import { db, auth, handleFirestoreError, OperationType } from './firebase';
+import { doc, onSnapshot, updateDoc, increment, setDoc, getDoc } from 'firebase/firestore';
+import { signInWithPopup, GoogleAuthProvider, onAuthStateChanged } from 'firebase/auth';
+
+// Error Boundary Component
+interface ErrorBoundaryProps {
+  children: ReactNode;
+}
+
+interface ErrorBoundaryState {
+  hasError: boolean;
+  error: Error | null;
+}
+
+class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
+  state: ErrorBoundaryState = { hasError: false, error: null };
+
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return { hasError: true, error };
+  }
+
+  componentDidCatch(error: Error, errorInfo: ErrorInfo) {
+    console.error("ErrorBoundary caught an error", error, errorInfo);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen bg-jojo-yellow flex items-center justify-center p-4">
+          <div className="bg-white p-8 manga-border max-w-md w-full text-center">
+            <h2 className="text-2xl font-black mb-4">噢！发生了意外错误 / OH NO!</h2>
+            <p className="mb-6 text-gray-700">
+              {this.state.error?.message.startsWith('{') 
+                ? "数据库访问受限或发生错误。请尝试重新登录。" 
+                : "程序运行中出现了一些小插曲，请刷新页面重试。"}
+            </p>
+            <button 
+              onClick={() => window.location.reload()}
+              className="bg-black text-white px-6 py-3 font-bold uppercase tracking-widest hover:bg-jojo-pink transition-colors"
+            >
+              刷新页面 / REFRESH
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    return (this as any).props.children;
+  }
+}
 
 // JoJo-themed loading messages
 const LOADING_MESSAGES = [
@@ -40,6 +90,14 @@ interface StandProfile {
 }
 
 export default function App() {
+  return (
+    <ErrorBoundary>
+      <AppContent />
+    </ErrorBoundary>
+  );
+}
+
+function AppContent() {
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [mimeType, setMimeType] = useState<string>('');
   const [transformedImage, setTransformedImage] = useState<string | null>(null);
@@ -51,18 +109,21 @@ export default function App() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const resultRef = useRef<HTMLDivElement>(null);
 
-  // Fetch global counter
+  // Real-time global counter from Firebase
   useEffect(() => {
-    const fetchCounter = async () => {
-      try {
-        const res = await fetch('/api/counter');
-        const data = await res.json();
-        setGlobalCount(data.count);
-      } catch (e) {
-        console.error("Failed to fetch counter:", e);
+    const counterRef = doc(db, 'counters', 'global');
+    
+    const unsubscribe = onSnapshot(counterRef, (snapshot) => {
+      if (snapshot.exists()) {
+        setGlobalCount(snapshot.data().count || 0);
+      } else {
+        setGlobalCount(0);
       }
-    };
-    fetchCounter();
+    }, (err) => {
+      handleFirestoreError(err, OperationType.GET, 'counters/global');
+    });
+
+    return () => unsubscribe();
   }, []);
 
   // Generate a random volume number on load
@@ -111,13 +172,19 @@ export default function App() {
       setTransformedImage(result.imageUrl);
       setStandProfile(result.standProfile);
 
-      // Increment global counter
+      // Update global counter in Firebase
+      const counterRef = doc(db, 'counters', 'global');
       try {
-        const res = await fetch('/api/counter/increment', { method: 'POST' });
-        const data = await res.json();
-        setGlobalCount(data.count);
-      } catch (e) {
-        console.error("Failed to increment counter:", e);
+        await updateDoc(counterRef, {
+          count: increment(1)
+        });
+      } catch (err) {
+        // If document doesn't exist, try to create it (will only work if user is admin)
+        try {
+          await setDoc(counterRef, { count: 1 });
+        } catch (innerErr) {
+          handleFirestoreError(innerErr, OperationType.WRITE, 'counters/global');
+        }
       }
     } catch (err) {
       setError("Failed to transform image. Please try again.");
@@ -175,16 +242,16 @@ export default function App() {
           <BookOpen size={24} className="text-jojo-yellow" />
           少年JUMP 漫画
         </div>
-        <div className="text-xs font-bold tracking-widest opacity-70 hidden sm:block">
-          周刊·奇妙冒险 特别限定版
-        </div>
-        <div className="bg-jojo-green text-black px-3 py-1 font-black text-lg flex items-center gap-2">
-          <Zap size={18} />
-          第 {volumeNumber} 卷
-        </div>
-        <div className="bg-jojo-pink text-white px-2 sm:px-3 py-1 font-black text-sm sm:text-lg ml-1 sm:ml-2 flex items-center gap-1 sm:gap-2">
-          <Sparkles size={16} />
-          <span className="hidden xs:inline">觉醒者:</span> {globalCount}
+        
+        <div className="flex items-center gap-4">
+          <div className="bg-jojo-green text-black px-3 py-1 font-black text-lg flex items-center gap-2">
+            <Zap size={18} />
+            第 {volumeNumber} 卷
+          </div>
+          <div className="bg-jojo-pink text-white px-2 sm:px-3 py-1 font-black text-sm sm:text-lg ml-1 sm:ml-2 flex items-center gap-1 sm:gap-2">
+            <Sparkles size={16} />
+            <span className="hidden xs:inline">觉醒者:</span> {globalCount}
+          </div>
         </div>
       </div>
 
@@ -256,11 +323,15 @@ export default function App() {
             />
           </div>
 
-          <div className="flex gap-4">
+          <div className="flex flex-col gap-4">
             <button
               onClick={handleTransform}
               disabled={!selectedImage || isProcessing}
-              className="flex-1 bg-jojo-purple hover:bg-jojo-purple/90 disabled:bg-zinc-300 disabled:text-zinc-500 text-white font-black py-5 px-6 manga-border transform hover:-translate-y-1 active:translate-y-0 transition-all flex items-center justify-center gap-3 uppercase tracking-tighter text-2xl italic"
+              className={`flex-1 font-black py-5 px-6 manga-border transform hover:-translate-y-1 active:translate-y-0 transition-all flex items-center justify-center gap-3 uppercase tracking-tighter text-2xl italic ${
+                !selectedImage || isProcessing
+                  ? 'bg-zinc-300 text-zinc-500 cursor-not-allowed grayscale'
+                  : 'bg-jojo-purple text-white hover:bg-black'
+              }`}
             >
               {isProcessing ? (
                 <>
@@ -279,7 +350,7 @@ export default function App() {
               <button
                 onClick={reset}
                 disabled={isProcessing}
-                className="bg-white hover:bg-zinc-100 text-black p-5 manga-border transition-all"
+                className="bg-white hover:bg-zinc-100 text-black p-5 manga-border transition-all flex items-center justify-center"
               >
                 <RefreshCw size={28} />
               </button>
