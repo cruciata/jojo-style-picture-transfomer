@@ -8,6 +8,21 @@
   --color-jojo-pink: #FF1493;
   --color-jojo-green: #32CD32;
   --color-jojo-blue: #1E90FF;
+  /* Override basic colors as HEX to prevent oklch conversion */
+  --color-black: #000000;
+  --color-white: #ffffff;
+  --color-transparent: transparent;
+  /* Define zinc colors as HEX to avoid oklch/oklab issues with html2canvas */
+  --color-zinc-100: #f4f4f5;
+  --color-zinc-200: #e4e4e7;
+  --color-zinc-300: #d4d4d8;
+  --color-zinc-400: #a1a1aa;
+  --color-zinc-500: #71717a;
+  --color-zinc-600: #52525b;
+  --color-zinc-700: #3f3f46;
+  --color-zinc-800: #27272a;
+  --color-zinc-900: #18181b;
+  --breakpoint-xs: 400px;
 }
 
 @layer base {

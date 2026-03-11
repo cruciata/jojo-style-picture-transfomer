@@ -1,7 +1,24 @@
-import React, { useState, useRef, useMemo } from 'react';
+import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Upload, Sparkles, Image as ImageIcon, Loader2, Zap, Download, RefreshCw, BookOpen } from 'lucide-react';
+import html2canvas from 'html2canvas';
 import { transformToJoJoStyle } from './services/geminiService';
+import { compressImage } from './utils/imageUtils';
+import { StandRadarChart } from './components/StandRadarChart';
+
+// JoJo-themed loading messages
+const LOADING_MESSAGES = [
+  "正在觉醒替身能力...",
+  "荒木老师正在构思你的线条...",
+  "正在注入黄金精神...",
+  "正在调整拟声词层级...",
+  "正在计算你的六维属性...",
+  "正在绘制戏剧性的阴影...",
+  "欧拉欧拉欧拉欧拉！",
+  "木大木大木大木大！",
+  "正在穿越杜王町...",
+  "正在寻找箭的继承者..."
+];
 
 interface StandStats {
   power: string;
@@ -14,6 +31,10 @@ interface StandStats {
 
 interface StandProfile {
   name: string;
+  name_jp?: string;
+  name_en?: string;
+  master_jp?: string;
+  master_cn?: string;
   ability: string;
   stats: StandStats;
 }
@@ -24,11 +45,41 @@ export default function App() {
   const [transformedImage, setTransformedImage] = useState<string | null>(null);
   const [standProfile, setStandProfile] = useState<StandProfile | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [loadingMessage, setLoadingMessage] = useState(LOADING_MESSAGES[0]);
   const [error, setError] = useState<string | null>(null);
+  const [globalCount, setGlobalCount] = useState<number>(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const resultRef = useRef<HTMLDivElement>(null);
+
+  // Fetch global counter
+  useEffect(() => {
+    const fetchCounter = async () => {
+      try {
+        const res = await fetch('/api/counter');
+        const data = await res.json();
+        setGlobalCount(data.count);
+      } catch (e) {
+        console.error("Failed to fetch counter:", e);
+      }
+    };
+    fetchCounter();
+  }, []);
 
   // Generate a random volume number on load
   const volumeNumber = useMemo(() => Math.floor(Math.random() * 100) + 1, []);
+
+  // Cycle through loading messages
+  useEffect(() => {
+    let interval: NodeJS.Timeout;
+    if (isProcessing) {
+      let index = 0;
+      interval = setInterval(() => {
+        index = (index + 1) % LOADING_MESSAGES.length;
+        setLoadingMessage(LOADING_MESSAGES[index]);
+      }, 2500);
+    }
+    return () => clearInterval(interval);
+  }, [isProcessing]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -51,9 +102,23 @@ export default function App() {
     setIsProcessing(true);
     setError(null);
     try {
-      const result = await transformToJoJoStyle(selectedImage, mimeType);
+      // Option A: Compress image before sending to Gemini - Further reduced to 768px for speed
+      console.log("Compressing image...");
+      const compressedBase64 = await compressImage(selectedImage, 768, 0.75);
+      
+      console.log("Transforming image...");
+      const result = await transformToJoJoStyle(compressedBase64, 'image/jpeg');
       setTransformedImage(result.imageUrl);
       setStandProfile(result.standProfile);
+
+      // Increment global counter
+      try {
+        const res = await fetch('/api/counter/increment', { method: 'POST' });
+        const data = await res.json();
+        setGlobalCount(data.count);
+      } catch (e) {
+        console.error("Failed to increment counter:", e);
+      }
     } catch (err) {
       setError("Failed to transform image. Please try again.");
       console.error(err);
@@ -70,35 +135,40 @@ export default function App() {
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  const StatItem = ({ label, value }: { label: string; value: string }) => (
-    <div className="flex flex-col items-center p-2 border border-black bg-white shadow-[2px_2px_0px_#000]">
-      <span className="text-[10px] font-black uppercase text-zinc-500">{label}</span>
-      <span className="text-2xl font-black text-jojo-pink italic">{value}</span>
-    </div>
-  );
+  const handleDownload = async () => {
+    if (resultRef.current) {
+      try {
+        // Add a tiny delay to ensure all elements are rendered
+        await new Promise(resolve => setTimeout(resolve, 500));
+        
+        const canvas = await html2canvas(resultRef.current, {
+          useCORS: true,
+          allowTaint: true,
+          backgroundColor: '#FFD700',
+          scale: 2,
+          logging: false,
+          onclone: (clonedDoc) => {
+            // Ensure images in the clone are loaded
+            const images = clonedDoc.getElementsByTagName('img');
+            for (let i = 0; i < images.length; i++) {
+              images[i].crossOrigin = "anonymous";
+            }
+          }
+        });
+        
+        const link = document.createElement('a');
+        link.download = `JOJO_STAND_${standProfile?.name || 'RESULT'}.png`;
+        link.href = canvas.toDataURL('image/png', 1.0);
+        link.click();
+      } catch (e) {
+        console.error("Download failed:", e);
+        setError("保存图片失败，请尝试截图保存。");
+      }
+    }
+  };
 
   return (
     <div className="min-h-screen flex flex-col items-center p-4 md:p-8 font-sans selection:bg-jojo-purple selection:text-white">
-      {/* Background Characters - New Request */}
-      <div className="fixed inset-0 pointer-events-none overflow-hidden z-0 opacity-10">
-        <motion.img 
-          initial={{ x: -100, opacity: 0 }}
-          animate={{ x: 0, opacity: 1 }}
-          transition={{ duration: 1 }}
-          src="https://images.tuyacdn.com/fe-static/standard/66560942-7098-4b7b-898e-79075760899f.jpg" 
-          className="absolute -left-20 top-1/4 w-1/2 grayscale contrast-150"
-          referrerPolicy="no-referrer"
-        />
-        <motion.img 
-          initial={{ x: 100, opacity: 0 }}
-          animate={{ x: 0, opacity: 1 }}
-          transition={{ duration: 1, delay: 0.5 }}
-          src="https://images.tuyacdn.com/fe-static/standard/66560942-7098-4b7b-898e-79075760899f.jpg" 
-          className="absolute -right-20 bottom-1/4 w-1/2 grayscale contrast-150 scale-x-[-1]"
-          referrerPolicy="no-referrer"
-        />
-      </div>
-
       {/* Manga Header Bar */}
       <div className="w-full max-w-5xl bg-black text-white px-4 py-2 flex justify-between items-center mb-8 manga-border relative z-10">
         <div className="flex items-center gap-2 font-black italic text-xl tracking-tighter">
@@ -108,8 +178,13 @@ export default function App() {
         <div className="text-xs font-bold tracking-widest opacity-70 hidden sm:block">
           周刊·奇妙冒险 特别限定版
         </div>
-        <div className="bg-jojo-green text-black px-3 py-1 font-black text-lg">
+        <div className="bg-jojo-green text-black px-3 py-1 font-black text-lg flex items-center gap-2">
+          <Zap size={18} />
           第 {volumeNumber} 卷
+        </div>
+        <div className="bg-jojo-pink text-white px-2 sm:px-3 py-1 font-black text-sm sm:text-lg ml-1 sm:ml-2 flex items-center gap-1 sm:gap-2">
+          <Sparkles size={16} />
+          <span className="hidden xs:inline">觉醒者:</span> {globalCount}
         </div>
       </div>
 
@@ -190,7 +265,7 @@ export default function App() {
               {isProcessing ? (
                 <>
                   <Loader2 className="animate-spin" />
-                  替身觉醒中...
+                  {loadingMessage}
                 </>
               ) : (
                 <>
@@ -219,92 +294,148 @@ export default function App() {
             <h2 className="font-black text-2xl uppercase italic">转换结果</h2>
           </div>
 
-          <div className="relative aspect-[3/4] manga-border bg-white overflow-hidden comic-panel">
+          <div className="w-full">
             <AnimatePresence mode="wait">
               {transformedImage ? (
                 <motion.div
                   key="result"
-                  initial={{ opacity: 0, scale: 1.1, rotate: 2 }}
-                  animate={{ opacity: 1, scale: 1, rotate: 0 }}
-                  className="w-full h-full relative"
+                  initial={{ opacity: 0, y: 20 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -20 }}
+                  className="flex flex-col space-y-6"
                 >
-                  <img 
-                    src={transformedImage} 
-                    alt="Transformed" 
-                    className="w-full h-full object-cover"
-                    referrerPolicy="no-referrer"
-                  />
-                  <div className="absolute bottom-6 right-6 flex gap-3">
-                    <a 
-                      href={transformedImage} 
-                      download="jojo-manga-cover.png"
-                      className="bg-jojo-green text-black p-4 manga-border hover:translate-x-1 hover:translate-y-1 hover:shadow-none transition-all flex items-center gap-2 font-black italic"
+                  {/* The Result Panel to be Captured */}
+                  <div 
+                    ref={resultRef}
+                    className="bg-jojo-yellow p-6 md:p-10 manga-border flex flex-col space-y-8 relative overflow-hidden w-full"
+                    style={{ color: '#000000' }}
+                  >
+                    {/* Stand Name Info (Top) */}
+                    <div className="flex flex-col border-b-4 border-black pb-6">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-baseline space-x-3">
+                          <span className="bg-black text-white px-3 py-1 font-black italic text-lg md:text-xl">[STAND NAME]</span>
+                          <span className="text-xl md:text-2xl font-bold">「 替身名字 」</span>
+                        </div>
+                        <div className="text-right">
+                          <div 
+                            className="bg-jojo-pink text-white px-3 py-1 font-black italic text-sm md:text-base transform -rotate-2"
+                            style={{ boxShadow: '4px 4px 0px rgba(0,0,0,0.2)' }}
+                          >
+                            AWAKENING NO. {globalCount}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="mt-6">
+                        <h2 className="text-4xl md:text-6xl font-black italic tracking-tighter leading-tight text-jojo-purple">
+                          {standProfile?.name_jp || 'ゴールド・エクスペリエンス'}
+                        </h2>
+                        <div className="flex items-baseline space-x-4 mt-2">
+                          <p className="text-xl md:text-3xl font-bold">
+                            「 {standProfile?.name} 」
+                          </p>
+                          <p className="text-lg md:text-xl font-black italic opacity-60">
+                            ({standProfile?.name_en || 'Gold Experience'})
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Main Content: Stats & Image */}
+                    <div className="flex flex-col xl:flex-row gap-10 items-start">
+                      {/* Left: Radar Chart & Ability */}
+                      <div className="w-full xl:w-1/2 flex flex-col items-center space-y-6">
+                        <div className="transform scale-90 md:scale-100 origin-center rounded-full p-4" style={{ backgroundColor: 'rgba(255, 255, 255, 0.3)' }}>
+                          <StandRadarChart stats={standProfile!.stats} />
+                        </div>
+                        <div className="bg-black text-white p-5 w-full manga-border relative">
+                          <div 
+                            className="absolute -top-3 -left-3 bg-jojo-pink text-white px-2 py-0.5 text-xs font-black italic"
+                            style={{ boxShadow: '4px 4px 0px rgba(0,0,0,0.2)' }}
+                          >
+                            ABILITY
+                          </div>
+                          <h4 className="font-black italic text-xl mb-2 text-jojo-yellow">能力描述 / ABILITY</h4>
+                          <p className="text-sm md:text-base font-medium leading-relaxed opacity-90">
+                            {standProfile?.ability}
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Right: Transformed Image */}
+                      <div className="w-full xl:w-1/2 relative">
+                        <div className="comic-panel shadow-[15px_15px_0px_rgba(0,0,0,0.1)]">
+                          <img 
+                            src={transformedImage} 
+                            alt="JoJo Style" 
+                            className="w-full h-auto border-4 border-black block"
+                          />
+                          {/* Menacing Effects Overlay */}
+                          <div className="absolute top-6 right-6 text-5xl md:text-7xl font-black text-black opacity-30 select-none pointer-events-none animate-pulse">
+                            ゴゴゴ
+                          </div>
+                          <div className="absolute bottom-6 left-6 text-5xl md:text-7xl font-black text-black opacity-30 select-none pointer-events-none animate-pulse" style={{ animationDelay: '0.5s' }}>
+                            ドドド
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Aesthetic Background Elements */}
+                    <div className="absolute top-0 right-0 w-64 h-64 rounded-full -translate-y-1/2 translate-x-1/2 pointer-events-none" style={{ backgroundColor: 'rgba(0, 0, 0, 0.05)' }}></div>
+                    <div className="absolute bottom-0 left-0 w-96 h-96 rounded-full translate-y-1/2 -translate-x-1/2 pointer-events-none" style={{ backgroundColor: 'rgba(255, 20, 147, 0.05)' }}></div>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row gap-4">
+                    <button
+                      onClick={handleDownload}
+                      className="flex-1 py-5 bg-black text-white font-black italic text-xl flex items-center justify-center space-x-3 hover:bg-gray-800 transition-all manga-border transform hover:-translate-y-1 active:translate-y-0"
                     >
                       <Download size={24} />
-                      保存结果
-                    </a>
+                      <span>保存结果 / SAVE RESULT</span>
+                    </button>
+                    <button
+                      onClick={reset}
+                      className="px-10 py-5 bg-white text-black font-black italic text-xl flex items-center justify-center hover:bg-gray-100 transition-all manga-border transform hover:-translate-y-1 active:translate-y-0"
+                    >
+                      <RefreshCw size={24} />
+                    </button>
                   </div>
                 </motion.div>
               ) : (
-                <motion.div
-                  key="placeholder"
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  className="absolute inset-0 flex flex-col items-center justify-center text-zinc-300"
-                >
-                  {isProcessing ? (
-                    <div className="flex flex-col items-center space-y-6">
-                      <motion.div
-                        animate={{ 
-                          scale: [1, 1.2, 1],
-                          rotate: [0, 10, -10, 0]
-                        }}
-                        transition={{ repeat: Infinity, duration: 1.5 }}
-                      >
-                        <Sparkles size={80} className="text-jojo-pink" />
-                      </motion.div>
-                      <span className="font-black uppercase tracking-[0.3em] text-black text-xl animate-pulse italic">替身使者招募中...</span>
-                    </div>
-                  ) : (
-                    <div className="flex flex-col items-center space-y-4 opacity-30">
-                      <ImageIcon size={100} strokeWidth={1} />
-                      <span className="font-black uppercase tracking-[0.3em] text-black">漫画分镜</span>
-                    </div>
-                  )}
-                </motion.div>
+                <div className="relative aspect-[3/4] manga-border bg-white overflow-hidden comic-panel">
+                  <motion.div
+                    key="placeholder"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    className="absolute inset-0 flex flex-col items-center justify-center text-zinc-300"
+                  >
+                    {isProcessing ? (
+                      <div className="flex flex-col items-center space-y-6">
+                        <motion.div
+                          animate={{ 
+                            scale: [1, 1.2, 1],
+                            rotate: [0, 10, -10, 0]
+                          }}
+                          transition={{ repeat: Infinity, duration: 1.5 }}
+                        >
+                          <Sparkles size={80} className="text-jojo-pink" />
+                        </motion.div>
+                        <span className="font-black uppercase tracking-[0.1em] text-black text-xl animate-pulse italic text-center px-4">
+                          {loadingMessage}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="flex flex-col items-center space-y-4 opacity-30">
+                        <ImageIcon size={100} strokeWidth={1} />
+                        <span className="font-black uppercase tracking-[0.3em] text-black">漫画分镜</span>
+                      </div>
+                    )}
+                  </motion.div>
+                </div>
               )}
             </AnimatePresence>
           </div>
-
-          {/* Stand Profile Section */}
-          <AnimatePresence>
-            {standProfile && (
-              <motion.div 
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="bg-black text-white p-6 manga-border relative overflow-hidden"
-              >
-                <div className="absolute top-0 right-0 p-2 bg-jojo-pink text-white font-black text-xs italic">
-                  替身面板
-                </div>
-                <h3 className="text-jojo-yellow font-black uppercase tracking-widest mb-1 italic text-2xl">
-                  {standProfile.name}
-                </h3>
-                <p className="text-zinc-400 text-sm mb-4 italic font-bold">
-                  能力: {standProfile.ability}
-                </p>
-                
-                <div className="grid grid-cols-3 gap-2">
-                  <StatItem label="破坏力" value={standProfile.stats.power} />
-                  <StatItem label="速度" value={standProfile.stats.speed} />
-                  <StatItem label="射程" value={standProfile.stats.range} />
-                  <StatItem label="持久力" value={standProfile.stats.durability} />
-                  <StatItem label="精密度" value={standProfile.stats.precision} />
-                  <StatItem label="成长性" value={standProfile.stats.potential} />
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
 
           {!standProfile && !isProcessing && (
             <div className="bg-black text-white p-6 manga-border relative overflow-hidden">

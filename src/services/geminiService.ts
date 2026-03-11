@@ -21,6 +21,10 @@ export async function transformToJoJoStyle(base64Image: string, mimeType: string
             Also, based on the person's appearance and the resulting style, generate a Stand Profile in the following JSON format at the END of your response:
             {
               "name": "Stand Name (Musical-themed, in Chinese)",
+              "name_jp": "Stand Name in Katakana (Japanese)",
+              "name_en": "Stand Name in English",
+              "master_jp": "Stand Master Name in Katakana (Japanese)",
+              "master_cn": "Stand Master Name in Chinese",
               "ability": "Ability Description (Unique and bizarre, in Chinese)",
               "stats": {
                 "power": "A-E",
